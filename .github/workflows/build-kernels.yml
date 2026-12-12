@@ -116,6 +116,7 @@ jobs:
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
       ABI_APP_LIST: ${{ matrix.channel.abi }}
+      KERNEL_RUNTIME: ${{ matrix.channel.runtime }}
     steps:
       - name: Checkout builder configuration
         uses: actions/checkout@v6
@@ -181,16 +182,38 @@ jobs:
           python-version: "3.12"
 
       - name: Verify FlyCat native source contract
+        env:
+          KERNEL_RUNTIME: ${{ matrix.channel.runtime }}
         run: >-
           python3 scripts/kernel_builder.py verify-native-source
-          --root app-template
+          --root app-template --runtime "$KERNEL_RUNTIME"
 
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+        if: matrix.channel.runtime == 'mihomo'
         with:
           go-download-base-url: >-
             ${{ needs.validate-config.outputs.go_download_base_url }}
           go-version: ${{ needs.validate-config.outputs.go_version }}
           cache: true
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        if: matrix.channel.runtime != 'mihomo'
+        with:
+          toolchain: "1.100.0"
+          target: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+          # Upstream kernel sources are not lint-gated by this workflow: the action's
+          # default `-D warnings` promotes third-party deprecations (boring seal_in_place
+          # etc.) into hard build errors. Empty string disables the RUSTFLAGS injection.
+          rustflags: ""
+
+      - name: Install Rust build dependencies
+        if: matrix.channel.runtime != 'mihomo'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang libclang-dev ninja-build make cmake
+          # 固定在 git main：已发布的 cargo-ndk 会给 bindgen 传无版本 target triple，
+          # 导致 NDK cdefs.h 报 "Unversioned target triples are not supported!"。
+          cargo install --git https://github.com/bbqsrc/cargo-ndk --locked cargo-ndk
 
       - uses: android-actions/setup-android@v4
         with:
@@ -217,19 +240,43 @@ jobs:
           python3 scripts/kernel_builder.py fetch-source --root app-template
           --repository "$KERNEL_REPOSITORY" --ref "$KERNEL_REF"
           --token "$KERNEL_REPOSITORY_TOKEN" --expected upstream/upstream.json
+          --runtime "$KERNEL_RUNTIME"
 
       - name: Apply channel patches
+        if: matrix.channel.patches != ''
         env:
           PATCH_DIRECTORY: ${{ matrix.channel.patches }}
         run: >-
           python3 scripts/kernel_builder.py apply-patches
           --source "$PATCH_DIRECTORY"
-          --target app-template/.github/patches/mihomo
+          --target "app-template/.github/patches/$KERNEL_RUNTIME"
+
+      # 与 FlyCat 的 .github/patches/go 保持字节一致的镜像（两侧同步修改）。
+      # 模板的 go_core.py 以 `go build -overlay` 消费该目录（vgetrandom 4KiB 跨界 + 回退补丁），镜像保证内核渠道不依赖模板 ref 是否已带补丁。
+      - name: Mirror Go toolchain patches
+        if: matrix.channel.runtime == 'mihomo'
+        run: >-
+          python3 scripts/kernel_builder.py apply-patches
+          --source "patches/go"
+          --target "app-template/.github/patches/go"
 
       - name: Resolve Go dependencies for selected kernel
+        if: matrix.channel.runtime == 'mihomo'
         run: >-
           python3 scripts/kernel_builder.py resolve-go-dependencies
           --root app-template
+
+      - name: Patch boring-sys bindgen alias
+        # boring-sys's ErrLib fallback (`_bindgen_ty_1`) only exists on some ABIs;
+        # meow-rs pulls boring-sys too (clash-rs does not). Fetch from the adapter
+        # package: it has no lockfile, so its resolution (what the build compiles)
+        # can differ from the kernel source workspace's lock (meow pins 5.2.0 while
+        # the adapter resolves 5.7.2).
+        if: matrix.channel.runtime == 'concord' || matrix.channel.runtime == 'meow-rs'
+        run: |
+          set -eu
+          (cd "app-template/lib/native/adapters/$KERNEL_RUNTIME" && cargo fetch)
+          python3 scripts/boring_sys_fix.py
 
       - name: Build core through the native adapter
         working-directory: app-template
@@ -239,7 +286,17 @@ jobs:
           ANDROID_MINSDK: ${{ needs.validate-config.outputs.android_min_sdk }}
           ANDROID_NDKVERSION: ${{ needs.validate-config.outputs.android_ndk_version }}
           GOLANG_BUILDTAGS: ${{ matrix.channel.buildTags }}
-        run: python3 scripts/native-build.py --go
+          # clash-rs uses #![feature(...)] on stable, same as upstream CI
+          # (.github/workflows/ci.yml sets RUSTC_BOOTSTRAP=1). Only Rust
+          # runtimes need it; the Go build ignores the variable.
+          RUSTC_BOOTSTRAP: ${{ matrix.channel.runtime == 'mihomo' && '0' || '1' }}
+        run: |
+          set -eu
+          if [ "$KERNEL_RUNTIME" = "mihomo" ]; then
+            python3 scripts/native-build.py --go
+          else
+            python3 scripts/native-build.py --runtime "$KERNEL_RUNTIME"
+          fi
 
       - name: Record immutable source metadata
         env:
@@ -250,7 +307,7 @@ jobs:
           python3 scripts/kernel_builder.py record-metadata --root app-template
           --abi "${{ matrix.channel.abi }}"
           --repository "$KERNEL_REPOSITORY" --ref "$KERNEL_REF"
-          --expected "$EXPECTED_COMMIT_FILE"
+          --expected "$EXPECTED_COMMIT_FILE" --runtime "$KERNEL_RUNTIME"
 
       - name: Stage raw core
         env:
@@ -291,9 +348,10 @@ jobs:
       - name: Verify Android ELF and native entrypoint contract
         env:
           ANDROID_ABI: ${{ matrix.channel.abi }}
+          KERNEL_RUNTIME: ${{ matrix.channel.runtime }}
         run: >-
           python3 scripts/kernel_builder.py verify-core --root raw-artifacts
-          --abi "$ANDROID_ABI"
+          --abi "$ANDROID_ABI" --runtime "$KERNEL_RUNTIME"
 
       - name: Stage verified core
         env:

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "shellAbi": 1,
+  "shellAbi": 3,
   "defaultKernel": "alpha",
   "abis": ["armeabi-v7a", "arm64-v8a", "x86", "x86_64"],
   "patches": "patches/common",
@@ -15,6 +15,7 @@
       "repository": "https://github.com/MetaCubeX/mihomo.git",
       "ref": "Alpha",
       "suffix": "",
+      "runtime": "mihomo",
       "buildTags": "foss,with_gvisor,cmfa",
       "capabilities": [],
       "abis": ["armeabi-v7a", "arm64-v8a", "x86", "x86_64"]
@@ -25,9 +26,11 @@
       "repository": "https://github.com/MetaCubeX/mihomo.git",
       "ref": "Meta",
       "suffix": "",
+      "runtime": "mihomo",
       "buildTags": "foss,with_gvisor,cmfa",
       "capabilities": [],
-      "abis": ["armeabi-v7a", "arm64-v8a", "x86", "x86_64"]
+      "abis": ["armeabi-v7a", "arm64-v8a", "x86", "x86_64"],
+      "patches": "patches/meta"
     },
     {
       "id": "smart",
@@ -35,6 +38,7 @@
       "repository": "https://github.com/vernesong/mihomo.git",
       "ref": "Alpha",
       "suffix": "",
+      "runtime": "mihomo",
       "buildTags": "foss,with_gvisor,cmfa",
       "capabilities": [],
       "abis": ["armeabi-v7a", "arm64-v8a", "x86", "x86_64"],
@@ -46,10 +50,47 @@
       "repository": "https://github.com/liuran001/mihomo.git",
       "ref": "Alpha",
       "suffix": "",
+      "runtime": "mihomo",
       "buildTags": "foss,with_gvisor,cmfa,with_ebpf",
       "capabilities": ["ebpf"],
       "abis": ["arm64-v8a", "x86_64"],
       "patches": "patches/ebpf"
+    },
+    {
+      "id": "concord",
+      "name": "Concord",
+      "runtime": "concord",
+      "repository": "https://github.com/concord-net/concord.git",
+      "ref": "main",
+      "suffix": "",
+      "buildTags": "android",
+      "capabilities": ["concord"],
+      "abis": ["armeabi-v7a", "arm64-v8a", "x86", "x86_64"],
+      "patches": "patches/concord"
+    },
+    {
+      "id": "clash-rs",
+      "name": "clash-rs",
+      "runtime": "clash-rs",
+      "repository": "https://github.com/oxi-proxy/clash-rs.git",
+      "ref": "master",
+      "suffix": "",
+      "buildTags": "",
+      "capabilities": [],
+      "abis": ["armeabi-v7a", "arm64-v8a", "x86", "x86_64"],
+      "patches": "patches/clash-rs"
+    },
+    {
+      "id": "meow-rs",
+      "name": "meow-rs",
+      "runtime": "meow-rs",
+      "repository": "https://github.com/meow-rs/meow-rs.git",
+      "ref": "main",
+      "suffix": "",
+      "buildTags": "",
+      "capabilities": [],
+      "abis": ["armeabi-v7a", "arm64-v8a", "x86", "x86_64"],
+      "patches": "patches/meow-rs"
     }
   ]
 }

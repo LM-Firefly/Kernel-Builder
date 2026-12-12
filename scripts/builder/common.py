@@ -9,9 +9,29 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_CONFIG = ROOT / "kernel-builder.json"
 DEFAULT_ABI = "arm64-v8a"
 ALL_ABIS = ("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
-OFFICIAL_CHANNELS = {"alpha", "meta", "smart", "ebpf"}
+OFFICIAL_CHANNELS = {
+    "alpha", "meta", "smart", "ebpf", "concord", "clash-rs", "meow-rs"
+}
+RUNTIMES = ("mihomo", "concord", "clash-rs", "meow-rs")
+# Every runtime's cdylib is staged by the template under one unified name.
+CORE_NAME = "libmihomocore.so"
+DEFAULT_SOURCE_DIRS = {
+    "mihomo": "lib/mihomo/mihomo",
+    "concord": "lib/concord/concord",
+    "clash-rs": "lib/clash-rs/clash-rs",
+    "meow-rs": "lib/meow-rs/meow-rs",
+}
+
+def channel_runtime(channel: dict[str, Any]) -> str:
+    """The runtime adapter a channel builds through (defaults to mihomo)."""
+    return channel.get("runtime", "mihomo")
+
+def default_source_dir(runtime: str) -> str:
+    return DEFAULT_SOURCE_DIRS.get(runtime, f"lib/{runtime}/{runtime}")
+
 HEX_COMMIT = re.compile(r"[0-9a-f]{40}")
 REQUIRED_ENV = (
     "TEMPLATE_REPOSITORY", "TEMPLATE_REF", "ANDROID_NDK_VERSION",

@@ -7,7 +7,11 @@ import os
 import re
 from pathlib import Path
 
-from .common import ALL_ABIS, DEFAULT_ABI, OFFICIAL_CHANNELS, REQUIRED_ENV, error, read_dotenv, read_json, repository_identity, write_outputs
+from .common import (
+    ALL_ABIS, DEFAULT_ABI, OFFICIAL_CHANNELS, REQUIRED_ENV, RUNTIMES,
+    channel_runtime, error, read_dotenv, read_json, repository_identity,
+    write_outputs,
+)
 
 def validate_config(args: argparse.Namespace) -> None:
     values = read_dotenv(Path(args.env))
@@ -82,7 +86,10 @@ def validate_config(args: argparse.Namespace) -> None:
     if len(set(ids)) != len(ids):
         error("Channel ids must be unique")
     if mode == "official" and set(ids) != OFFICIAL_CHANNELS:
-        error("Official releases must contain exactly alpha, meta, smart, and ebpf channels")
+        error(
+            "Official releases must contain exactly alpha, meta, smart, ebpf, "
+            "concord, clash-rs, and meow-rs channels"
+        )
     if mode == "custom" and not channels:
         error("Custom releases require at least one configured channel")
     patches = config.get("patches", "")
@@ -93,6 +100,10 @@ def validate_config(args: argparse.Namespace) -> None:
         error(f"Missing patch directory: {patch_dir}")
     for channel in channels:
         channel_abis = channel.get("abis")
+        runtime = channel.get("runtime", "mihomo")
+        build_tags = channel.get("buildTags", "")
+        if runtime not in RUNTIMES:
+            error(f"Unsupported kernel runtime for {channel.get('id')}: {runtime}")
         if (
             not re.fullmatch(r"[a-z0-9][a-z0-9-]*", channel.get("id", ""))
             or not channel.get("name")
@@ -100,8 +111,8 @@ def validate_config(args: argparse.Namespace) -> None:
             or not channel.get("ref")
             or re.search(r"\s", channel.get("ref", ""))
             or not isinstance(channel.get("suffix"), str)
-            or not isinstance(channel.get("buildTags"), str)
-            or not channel.get("buildTags")
+            or not isinstance(build_tags, str)
+            or (runtime == "mihomo" and not build_tags)
             or not isinstance(channel.get("capabilities"), list)
             or any(
                 not isinstance(capability, str)
@@ -115,6 +126,7 @@ def validate_config(args: argparse.Namespace) -> None:
             or any(abi not in ALL_ABIS for abi in channel_abis)
         ):
             error(f"Invalid channel: {channel.get('id')}")
+        channel["runtime"] = runtime
 
     repository = os.environ.get("INPUT_KERNEL_REPOSITORY", "")
     ref = os.environ.get("INPUT_KERNEL_REF", "")
@@ -172,7 +184,14 @@ def validate_config(args: argparse.Namespace) -> None:
             ch_patch_dir = Path(args.config).parent / channel_patches
             if not ch_patch_dir.is_dir():
                 error(f"Missing channel patch directory: {ch_patch_dir}")
-        channel["patches"] = channel_patches if channel_patches else patches
+        if channel_runtime(channel) == "mihomo":
+            # The shared top-level set applies to mihomo channels only; a
+            # channel-specific set fully replaces it (eBPF needs no dormancy patch).
+            channel["patches"] = channel_patches if channel_patches else patches
+        else:
+            # Rust runtimes take their own per-runtime patch set, never the
+            # mihomo common set.
+            channel["patches"] = channel_patches
 
     if mode == "official":
         # The official feed is a stable URL. Every run updates the fixed

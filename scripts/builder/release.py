@@ -10,12 +10,16 @@ import re
 import zipfile
 from pathlib import Path
 
-from .common import ALL_ABIS, DEFAULT_ABI, OFFICIAL_CHANNELS, ROOT, error, read_json, read_properties, release_version, streams_equal, write_json, write_outputs
+from .common import (
+    ALL_ABIS, CORE_NAME, DEFAULT_ABI, OFFICIAL_CHANNELS, ROOT, RUNTIMES,
+    channel_runtime, error, read_json, read_properties, release_version,
+    streams_equal, write_json, write_outputs,
+)
 
 def index_cores(root: Path, abi: str) -> dict[str, Path]:
     """Index verified cores once instead of recursively scanning per channel."""
     indexed: dict[str, Path] = {}
-    for path in root.rglob("libmihomo.so"):
+    for path in root.rglob(CORE_NAME):
         parts = path.parts
         for index in range(len(parts) - 1):
             if parts[index + 1] != abi:
@@ -53,7 +57,7 @@ def verify_single_manifest(manifest_path: Path) -> None:
     release = manifest.get("release", {})
     kind = release.get("kind", "official")
     if (
-        manifest.get("schemaVersion") != 3
+        manifest.get("schemaVersion") != 4
         or manifest_abi not in {DEFAULT_ABI, *ALL_ABIS}
         or kind not in {"official", "custom"}
     ):
@@ -63,7 +67,10 @@ def verify_single_manifest(manifest_path: Path) -> None:
     if not ids or len(ids) != len(set(ids)):
         error("Release kernel ids must be unique and non-empty")
     if kind == "official" and not set(ids).issubset(OFFICIAL_CHANNELS):
-        error("Official releases must contain only alpha, meta, smart, and ebpf kernels")
+        error(
+            "Official releases must contain only alpha, meta, smart, ebpf, "
+            "concord, clash-rs, and meow-rs kernels"
+        )
     if kind == "custom" and len(ids) != 1:
         error("Custom releases must contain exactly one kernel")
     if manifest.get("defaultKernel") not in ids:
@@ -91,6 +98,8 @@ def verify_single_manifest(manifest_path: Path) -> None:
             or not kernel.get("sourceRepository")
             or not kernel.get("sourceRef")
             or not isinstance(kernel.get("capabilities"), list)
+            or kernel.get("runtime") not in RUNTIMES
+            or not isinstance(kernel.get("shellAbi"), int)
             or any(
                 not isinstance(capability, str)
                 or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", capability)
@@ -161,6 +170,7 @@ def package_release(args: argparse.Namespace) -> None:
         or not isinstance(channel.get("name"), str)
         or not channel.get("name")
         or not isinstance(channel.get("capabilities", []), list)
+        or channel.get("runtime", "mihomo") not in RUNTIMES
         for channel in channels
     ):
         error("Invalid release channel metadata")
@@ -169,7 +179,10 @@ def package_release(args: argparse.Namespace) -> None:
         error("Release channel ids must be unique")
     plugin_url = f"https://github.com/{args.release_repository}/releases/download/{args.release_tag}/kernel-plugin.zip"
     if kind == "official" and not set(channel_ids).issubset(OFFICIAL_CHANNELS):
-        error("Official releases must contain only alpha, meta, smart, and ebpf channels")
+        error(
+            "Official releases must contain only alpha, meta, smart, ebpf, "
+            "concord, clash-rs, and meow-rs channels"
+        )
     if kind == "custom" and len(channels) != 1:
         error("Custom releases must contain exactly one kernel channel")
     core_index = index_cores(root, args.abi)
@@ -179,6 +192,8 @@ def package_release(args: argparse.Namespace) -> None:
         core = core_index.get(channel_id)
         if core is None:
             error(f"Expected one verified core for {channel_id}, found none")
+        if core.name != CORE_NAME:
+            error(f"Expected {CORE_NAME} for {channel_id}, found {core.name}")
         source_dir = core.parent
         properties = read_properties(source_dir / "core-version.properties")
         source = read_json(source_dir / "source.json")
@@ -222,6 +237,7 @@ def package_release(args: argparse.Namespace) -> None:
                 "sha256": sha256,
                 "sizeBytes": size_bytes,
                 "compression": "xz",
+                "runtime": channel_runtime(channel),
                 "capabilities": channel.get("capabilities", []),
                 "sourceRepository": source["repository"],
                 "sourceRef": source["ref"],
@@ -238,7 +254,7 @@ def package_release(args: argparse.Namespace) -> None:
         else f"https://github.com/{args.release_repository}/releases/download/{args.release_tag}/{manifest_filename}"
     )
     manifest = {
-        "schemaVersion": 3,
+        "schemaVersion": 4,
         "generatedAt": args.generated_at,
         "release": {
             "kind": kind,

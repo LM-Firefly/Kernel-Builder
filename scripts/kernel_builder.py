@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 try:
-    from builder.common import DEFAULT_ABI, release_version
+    from builder.common import DEFAULT_ABI, DEFAULT_CONFIG, release_version
     from builder.config import validate_config
     from builder.notify import notify_telegram
     from builder.release import compress_core, package_release, verify_release_directory
@@ -21,7 +21,7 @@ try:
         stage_verified_artifact, verify_core, verify_native_source,
     )
 except ModuleNotFoundError:
-    from scripts.builder.common import DEFAULT_ABI, release_version
+    from scripts.builder.common import DEFAULT_ABI, DEFAULT_CONFIG, release_version
     from scripts.builder.config import validate_config
     from scripts.builder.notify import notify_telegram
     from scripts.builder.release import compress_core, package_release, verify_release_directory
@@ -52,6 +52,7 @@ def parser() -> argparse.ArgumentParser:
 
     item = commands.add_parser("verify-native-source")
     item.add_argument("--root", required=True)
+    item.add_argument("--runtime", default="mihomo")
     item.set_defaults(handler=verify_native_source)
 
     item = commands.add_parser("configure-template")
@@ -66,6 +67,9 @@ def parser() -> argparse.ArgumentParser:
     item.add_argument("--ref", required=True)
     item.add_argument("--token", default="")
     item.add_argument("--expected", required=True)
+    item.add_argument("--target", default="")
+    item.add_argument("--runtime", default="mihomo")
+    item.add_argument("--source-dir", default="")
     item.set_defaults(handler=fetch_source)
 
     item = commands.add_parser("apply-patches")
@@ -83,11 +87,14 @@ def parser() -> argparse.ArgumentParser:
     item.add_argument("--repository", required=True)
     item.add_argument("--ref", required=True)
     item.add_argument("--expected", required=True)
+    item.add_argument("--runtime", default="mihomo")
+    item.add_argument("--source-dir", default="")
     item.set_defaults(handler=record_metadata)
 
     item = commands.add_parser("copy-artifact")
     item.add_argument("--source", required=True)
     item.add_argument("--target", required=True)
+    item.add_argument("--core", default="")
     item.set_defaults(handler=copy_artifact)
 
     item = commands.add_parser("stage-verified-artifact")
@@ -100,6 +107,9 @@ def parser() -> argparse.ArgumentParser:
     item = commands.add_parser("verify-core")
     item.add_argument("--root", required=True)
     item.add_argument("--abi", required=True)
+    item.add_argument("--core", default="")
+    item.add_argument("--runtime", default="")
+    item.add_argument("--config", default=str(DEFAULT_CONFIG))
     item.set_defaults(handler=verify_core)
 
     item = commands.add_parser("package-release")
