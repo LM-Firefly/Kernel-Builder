@@ -43,6 +43,8 @@ jobs:
       INPUT_RELEASE_MODE: ${{ inputs.release_mode }}
     outputs:
       matrix: ${{ steps.config.outputs.matrix }}
+      matrix_mihomo: ${{ steps.config.outputs.matrix_mihomo }}
+      matrix_concord: ${{ steps.config.outputs.matrix_concord }}
       template_repository: ${{ steps.config.outputs.template_repository }}
       template_ref: ${{ steps.config.outputs.template_ref }}
       android_ndk_version: ${{ steps.config.outputs.android_ndk_version }}
@@ -105,14 +107,14 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-  build-core:
+  build-mihomo:
     name: Build ${{ matrix.channel.id }} ${{ matrix.channel.abi }}
     needs: [validate-config, detect-upstream]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        channel: ${{ fromJSON(needs.validate-config.outputs.matrix) }}
+        channel: ${{ fromJSON(needs.validate-config.outputs.matrix_mihomo) }}
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
       ABI_APP_LIST: ${{ matrix.channel.abi }}
@@ -268,9 +270,130 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  build-concord:
+    name: Build ${{ matrix.channel.id }} ${{ matrix.channel.abi }}
+    needs: [validate-config, detect-upstream]
+    if: ${{ needs.validate-config.outputs.matrix_concord != '[]' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: ${{ fromJSON(needs.validate-config.outputs.matrix_concord) }}
+    steps:
+      - name: Checkout builder configuration
+        uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: upstream-${{ matrix.channel.abi }}-${{ matrix.channel.id }}
+          path: upstream
+
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: ""
+
+      - name: Install Android NDK
+        env:
+          ANDROID_NDK_VERSION: >-
+            ${{ needs.validate-config.outputs.android_ndk_version }}
+        run: sdkmanager "ndk;$ANDROID_NDK_VERSION"
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: "1.100.0"
+          target: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+
+      - name: Install Concord build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang libclang-dev ninja-build make cmake
+          # 固定在 git main：已发布的 cargo-ndk 会给 bindgen 传无版本 target triple，
+          # 导致 NDK cdefs.h 报 "Unversioned target triples are not supported!"。
+          cargo install --git https://github.com/bbqsrc/cargo-ndk --locked cargo-ndk
+
+      - name: Fetch Concord source
+        env:
+          KERNEL_REPOSITORY: ${{ matrix.channel.repository }}
+          KERNEL_REF: ${{ matrix.channel.ref }}
+          KERNEL_REPOSITORY_TOKEN: ${{ secrets.KERNEL_REPOSITORY_TOKEN }}
+        run: >-
+          python3 scripts/kernel_builder.py fetch-source --root .
+          --repository "$KERNEL_REPOSITORY" --ref "$KERNEL_REF"
+          --token "$KERNEL_REPOSITORY_TOKEN" --expected upstream/upstream.json
+          --target concord-source
+
+      - name: Patch boring-sys bindgen alias
+        run: |
+          (cd concord-source && cargo fetch)
+          python3 scripts/boring_sys_fix.py
+
+      - name: Build libconcord.so
+        env:
+          ABI: ${{ matrix.channel.abi }}
+          MIN_SDK: ${{ needs.validate-config.outputs.android_min_sdk }}
+          ANDROID_NDK_VERSION: >-
+            ${{ needs.validate-config.outputs.android_ndk_version }}
+        run: |
+          set -eu
+          export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION"
+          export CMAKE_GENERATOR=Ninja
+          libclang="$(find /usr/lib /usr/local/lib -name 'libclang.so*' 2>/dev/null | head -n1 || true)"
+          if [ -n "$libclang" ]; then
+            export LIBCLANG_PATH="$(dirname "$libclang")"
+          fi
+          case "$ABI" in
+            arm64-v8a) CLANG_TARGET="aarch64-linux-android" ;;
+            armeabi-v7a) CLANG_TARGET="armv7a-linux-androideabi" ;;
+            x86) CLANG_TARGET="i686-linux-android" ;;
+            x86_64) CLANG_TARGET="x86_64-linux-android" ;;
+          esac
+          TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+          # NDK 的 cdefs.h 拒绝无 API 级别的 target triple，bindgen 需显式版本化。
+          export BORING_BSSL_RUST_CPPLIB=c++_static
+          export BINDGEN_EXTRA_CLANG_ARGS="--target=$CLANG_TARGET$MIN_SDK --sysroot=$TOOLCHAIN/sysroot -D__ANDROID_API__=$MIN_SDK -D__ANDROID_MIN_SDK_VERSION__=$MIN_SDK"
+          cd concord-source
+          cargo ndk -t "$ABI" -P "$MIN_SDK" -o ../concord-out build --release -p concord-android
+
+      - name: Record Concord metadata
+        env:
+          ANDROID_ABI: ${{ matrix.channel.abi }}
+          CHANNEL_ID: ${{ matrix.channel.id }}
+          KERNEL_REPOSITORY: ${{ matrix.channel.repository }}
+          KERNEL_REF: ${{ matrix.channel.ref }}
+        run: |
+          set -eu
+          commit="$(git -C concord-source rev-parse HEAD)"
+          directory="concord-artifact/$CHANNEL_ID/$ANDROID_ABI"
+          mkdir -p "$directory"
+          cp "concord-out/$ANDROID_ABI/libconcord.so" "$directory/libconcord.so"
+          printf 'core.commit=%s\ncore.displayVersion=concord-%s\n' "$commit" "${commit:0:8}" > "$directory/core-version.properties"
+          python3 - "$directory" "$KERNEL_REPOSITORY" "$KERNEL_REF" "$commit" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          directory, repository, ref, commit = sys.argv[1:5]
+          metadata = {
+              "repository": repository,
+              "ref": ref,
+              "commit": commit,
+              "templateCommit": commit,
+          }
+          (Path(directory) / "source.json").write_text(
+              json.dumps(metadata, indent=2) + "\n", encoding="utf-8"
+          )
+          PY
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: raw-${{ matrix.channel.abi }}-${{ matrix.channel.id }}
+          path: concord-artifact
+          if-no-files-found: error
+          retention-days: 7
+
   verify-core:
     name: Verify ${{ matrix.channel.id }} ${{ matrix.channel.abi }}
-    needs: [validate-config, build-core]
+    needs: [validate-config, build-mihomo, build-concord]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -291,9 +414,10 @@ jobs:
       - name: Verify Android ELF and native entrypoint contract
         env:
           ANDROID_ABI: ${{ matrix.channel.abi }}
+          CORE_LIBRARY: ${{ matrix.channel.kernelKind == 'concord' && 'libconcord.so' || 'libmihomo.so' }}
         run: >-
           python3 scripts/kernel_builder.py verify-core --root raw-artifacts
-          --abi "$ANDROID_ABI"
+          --abi "$ANDROID_ABI" --core "$CORE_LIBRARY"
 
       - name: Stage verified core
         env:

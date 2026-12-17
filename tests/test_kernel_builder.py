@@ -13,6 +13,7 @@ from pathlib import Path
 
 from scripts.kernel_builder import compress_core, fetch_source, release_version
 from scripts.builder.config import validate_config
+from scripts.builder.release import index_cores
 from scripts.builder.source import apply_patches
 
 
@@ -150,6 +151,42 @@ class ApplyPatchesTests(unittest.TestCase):
             )
             self.assertTrue(target.joinpath("0002-b.patch").exists())
             self.assertTrue(target.parent.joinpath("0001-a.patch").exists())
+
+
+class ConcordChannelTests(unittest.TestCase):
+    def test_concord_channel_is_kind_marked_and_unpatched(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "outputs"
+            validate_config(
+                argparse.Namespace(
+                    env=".env",
+                    config="kernel-builder.json",
+                    github_output=str(output),
+                )
+            )
+            values = dict(
+                line.rstrip("\n").split("=", 1)
+                for line in output.read_text(encoding="utf-8").splitlines()
+            )
+            matrix = json.loads(values["matrix"])
+            concord = next(channel for channel in matrix if channel["id"] == "concord")
+            self.assertEqual(concord["kernelKind"], "concord")
+            self.assertEqual(concord["patches"], "")
+            mihomo = next(channel for channel in matrix if channel["id"] == "alpha")
+            self.assertEqual(mihomo["patches"], "patches/common")
+
+    def test_index_carries_both_core_kinds(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "alpha" / "arm64-v8a").mkdir(parents=True)
+            (root / "alpha" / "arm64-v8a" / "libmihomo.so").write_bytes(b"m")
+            (root / "concord" / "arm64-v8a").mkdir(parents=True)
+            (root / "concord" / "arm64-v8a" / "libconcord.so").write_bytes(b"c")
+
+            indexed = index_cores(root, "arm64-v8a")
+
+            self.assertEqual(indexed["alpha"].name, "libmihomo.so")
+            self.assertEqual(indexed["concord"].name, "libconcord.so")
 
 
 if __name__ == "__main__":

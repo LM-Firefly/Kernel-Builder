@@ -10,12 +10,17 @@ import re
 import zipfile
 from pathlib import Path
 
-from .common import ALL_ABIS, DEFAULT_ABI, OFFICIAL_CHANNELS, ROOT, error, read_json, read_properties, release_version, streams_equal, write_json, write_outputs
+from .common import (
+    ALL_ABIS, DEFAULT_ABI, OFFICIAL_CHANNELS, ROOT, channel_kind, core_name, error,
+    read_json, read_properties, release_version, streams_equal, write_json, write_outputs,
+)
 
 def index_cores(root: Path, abi: str) -> dict[str, Path]:
     """Index verified cores once instead of recursively scanning per channel."""
     indexed: dict[str, Path] = {}
-    for path in root.rglob("libmihomo.so"):
+    for path in root.rglob("*"):
+        if path.name not in {"libmihomo.so", "libconcord.so"}:
+            continue
         parts = path.parts
         for index in range(len(parts) - 1):
             if parts[index + 1] != abi:
@@ -91,6 +96,7 @@ def verify_single_manifest(manifest_path: Path) -> None:
             or not kernel.get("sourceRepository")
             or not kernel.get("sourceRef")
             or not isinstance(kernel.get("capabilities"), list)
+            or kernel.get("kernelKind", "mihomo") not in {"mihomo", "concord"}
             or any(
                 not isinstance(capability, str)
                 or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", capability)
@@ -179,6 +185,9 @@ def package_release(args: argparse.Namespace) -> None:
         core = core_index.get(channel_id)
         if core is None:
             error(f"Expected one verified core for {channel_id}, found none")
+        expected_core = core_name(channel_kind(channel))
+        if core.name != expected_core:
+            error(f"Expected {expected_core} for {channel_id}, found {core.name}")
         source_dir = core.parent
         properties = read_properties(source_dir / "core-version.properties")
         source = read_json(source_dir / "source.json")
@@ -222,6 +231,7 @@ def package_release(args: argparse.Namespace) -> None:
                 "sha256": sha256,
                 "sizeBytes": size_bytes,
                 "compression": "xz",
+                "kernelKind": channel_kind(channel),
                 "capabilities": channel.get("capabilities", []),
                 "sourceRepository": source["repository"],
                 "sourceRef": source["ref"],

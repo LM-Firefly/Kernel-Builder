@@ -7,7 +7,10 @@ import os
 import re
 from pathlib import Path
 
-from .common import ALL_ABIS, DEFAULT_ABI, OFFICIAL_CHANNELS, REQUIRED_ENV, error, read_dotenv, read_json, repository_identity, write_outputs
+from .common import (
+    ALL_ABIS, CONCORD_KIND, DEFAULT_ABI, OFFICIAL_CHANNELS, REQUIRED_ENV, channel_kind,
+    error, read_dotenv, read_json, repository_identity, write_outputs,
+)
 
 def validate_config(args: argparse.Namespace) -> None:
     values = read_dotenv(Path(args.env))
@@ -115,6 +118,11 @@ def validate_config(args: argparse.Namespace) -> None:
             or any(abi not in ALL_ABIS for abi in channel_abis)
         ):
             error(f"Invalid channel: {channel.get('id')}")
+        kind = channel.get("kernelKind", "mihomo")
+        if kind not in {"mihomo", "concord"}:
+            error(f"Unsupported kernel kind for {channel.get('id')}: {kind}")
+        if kind == "concord" and channel.get("patches"):
+            error(f"Concord channel {channel.get('id')} cannot apply mihomo patches")
 
     repository = os.environ.get("INPUT_KERNEL_REPOSITORY", "")
     ref = os.environ.get("INPUT_KERNEL_REF", "")
@@ -172,7 +180,11 @@ def validate_config(args: argparse.Namespace) -> None:
             ch_patch_dir = Path(args.config).parent / channel_patches
             if not ch_patch_dir.is_dir():
                 error(f"Missing channel patch directory: {ch_patch_dir}")
-        channel["patches"] = channel_patches if channel_patches else patches
+        if channel.get("kernelKind", "mihomo") == "concord":
+            # Concord is Rust and takes no mihomo patches.
+            channel["patches"] = ""
+        else:
+            channel["patches"] = channel_patches if channel_patches else patches
 
     if mode == "official":
         # The official feed is a stable URL. Every run updates the fixed
@@ -212,6 +224,8 @@ def validate_config(args: argparse.Namespace) -> None:
         Path(args.github_output),
         {
             "matrix": matrix,
+            "matrix_mihomo": [entry for entry in matrix if channel_kind(entry) != CONCORD_KIND],
+            "matrix_concord": [entry for entry in matrix if channel_kind(entry) == CONCORD_KIND],
             "distinct_abis": distinct_abis,
             "template_repository": values["TEMPLATE_REPOSITORY"],
             "template_ref": values["TEMPLATE_REF"],

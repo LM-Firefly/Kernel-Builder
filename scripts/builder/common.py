@@ -11,7 +11,16 @@ from typing import Any, NoReturn
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ABI = "arm64-v8a"
 ALL_ABIS = ("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
-OFFICIAL_CHANNELS = {"alpha", "meta", "smart", "ebpf"}
+OFFICIAL_CHANNELS = {"alpha", "meta", "smart", "ebpf", "concord"}
+MIHOMO_KIND = "mihomo"
+CONCORD_KIND = "concord"
+
+def channel_kind(channel: dict[str, Any]) -> str:
+    """The core a channel builds: a mihomo shared library or Concord's."""
+    return channel.get("kernelKind", MIHOMO_KIND)
+
+def core_name(kind: str) -> str:
+    return "libconcord.so" if kind == CONCORD_KIND else "libmihomo.so"
 HEX_COMMIT = re.compile(r"[0-9a-f]{40}")
 REQUIRED_ENV = (
     "TEMPLATE_REPOSITORY", "TEMPLATE_REF", "ANDROID_NDK_VERSION",

@@ -50,6 +50,17 @@
       "capabilities": ["ebpf"],
       "abis": ["arm64-v8a", "x86_64"],
       "patches": "patches/ebpf"
+    },
+    {
+      "id": "concord",
+      "name": "Concord",
+      "kernelKind": "concord",
+      "repository": "https://github.com/concord-net/concord.git",
+      "ref": "main",
+      "suffix": "",
+      "buildTags": "android",
+      "capabilities": ["concord"],
+      "abis": ["armeabi-v7a", "arm64-v8a", "x86", "x86_64"]
     }
   ]
 }

@@ -66,6 +66,7 @@ def parser() -> argparse.ArgumentParser:
     item.add_argument("--ref", required=True)
     item.add_argument("--token", default="")
     item.add_argument("--expected", required=True)
+    item.add_argument("--target", default="")
     item.set_defaults(handler=fetch_source)
 
     item = commands.add_parser("apply-patches")
@@ -88,6 +89,7 @@ def parser() -> argparse.ArgumentParser:
     item = commands.add_parser("copy-artifact")
     item.add_argument("--source", required=True)
     item.add_argument("--target", required=True)
+    item.add_argument("--core", default="")
     item.set_defaults(handler=copy_artifact)
 
     item = commands.add_parser("stage-verified-artifact")
@@ -100,6 +102,7 @@ def parser() -> argparse.ArgumentParser:
     item = commands.add_parser("verify-core")
     item.add_argument("--root", required=True)
     item.add_argument("--abi", required=True)
+    item.add_argument("--core", default="libmihomo.so")
     item.set_defaults(handler=verify_core)
 
     item = commands.add_parser("package-release")

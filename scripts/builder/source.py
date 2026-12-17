@@ -9,7 +9,9 @@ import shutil
 import struct
 from pathlib import Path
 
-from .common import ALL_ABIS, HEX_COMMIT, authenticated_url, command, error, read_json, write_json
+from .common import ALL_ABIS, CONCORD_KIND, HEX_COMMIT, authenticated_url, command, error, read_json, write_json
+
+CORE_NAMES = ("libmihomo.so", "libconcord.so")
 
 def detect_upstream(args: argparse.Namespace) -> None:
     rows = command(
@@ -55,7 +57,7 @@ def configure_template(args: argparse.Namespace) -> None:
     )
 
 def fetch_source(args: argparse.Namespace) -> None:
-    target = Path(args.root, "lib/mihomo/mihomo")
+    target = Path(args.root, getattr(args, "target", "") or "lib/mihomo/mihomo")
     expected = read_json(Path(args.expected)).get("commit", "")
     if not HEX_COMMIT.fullmatch(expected):
         error(f"Invalid expected kernel commit: {expected}")
@@ -141,7 +143,12 @@ def copy_artifact(args: argparse.Namespace) -> None:
     source = Path(args.source)
     target = Path(args.target)
     target.mkdir(parents=True, exist_ok=True)
-    for name in ("libmihomo.so", "core-version.properties", "source.json"):
+    core = getattr(args, "core", "")
+    if not core:
+        core = next((name for name in CORE_NAMES if (source / name).is_file()), "")
+    if not core:
+        error(f"Missing core library in {source}")
+    for name in (core, "core-version.properties", "source.json"):
         path = source / name
         if not path.is_file():
             error(f"Missing artifact file: {path}")
@@ -150,13 +157,14 @@ def copy_artifact(args: argparse.Namespace) -> None:
 def stage_verified_artifact(args: argparse.Namespace) -> None:
     root = Path(args.root)
     candidates = []
-    for core in root.rglob("libmihomo.so"):
-        parts = core.parts
-        if any(
-            parts[index : index + 2] == (args.channel, args.abi)
-            for index in range(len(parts) - 1)
-        ):
-            candidates.append(core.parent)
+    for name in CORE_NAMES:
+        for core in root.rglob(name):
+            parts = core.parts
+            if any(
+                parts[index : index + 2] == (args.channel, args.abi)
+                for index in range(len(parts) - 1)
+            ):
+                candidates.append(core.parent)
     if len(candidates) != 1:
         error(f"Expected one core for {args.channel}, found {len(candidates)}")
     copy_artifact(argparse.Namespace(source=str(candidates[0]), target=args.target))
@@ -168,7 +176,7 @@ ABI_ELF_MACHINE = {
     "x86_64": (2, 62),        # ELFCLASS64, EM_X86_64
 }
 
-def valid_core(path: Path, abi: str) -> bool:
+def valid_core(path: Path, abi: str, kind: str = "mihomo") -> bool:
     expected_class, expected_machine = ABI_ELF_MACHINE.get(abi, (0, 0))
     if not expected_class:
         return False
@@ -214,17 +222,20 @@ def valid_core(path: Path, abi: str) -> bool:
             name_end = strings.find(b"\0", name_offset)
             if name_end >= 0:
                 sym = strings[name_offset:name_end]
-                if sym in (b"MihomoMain", b"coreInit"):
+                expected = (b"concord_start", b"concord_open_callback") if kind == CONCORD_KIND else (b"MihomoMain", b"coreInit")
+                if sym in expected:
                     return True
     return False
 
 def verify_core(args: argparse.Namespace) -> None:
     root = Path(args.root)
-    cores = list(root.rglob("libmihomo.so"))
+    core_name = getattr(args, "core", "libmihomo.so")
+    cores = list(root.rglob(core_name))
     if len(cores) != 1:
-        error(f"Expected one core under {root}, found {len(cores)}")
+        error(f"Expected one {core_name} under {root}, found {len(cores)}")
     core = cores[0]
-    if args.abi not in ALL_ABIS or not valid_core(core, args.abi):
+    kind = CONCORD_KIND if core_name == "libconcord.so" else "mihomo"
+    if args.abi not in ALL_ABIS or not valid_core(core, args.abi, kind):
         error(f"Invalid Android core for {args.abi}: {core}")
     source_files = list(root.rglob("source.json"))
     if len(source_files) != 1:
